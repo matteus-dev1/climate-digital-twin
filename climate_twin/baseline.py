@@ -3,7 +3,7 @@
 import matplotlib.pyplot as plt
 from sklearn.linear_model import LinearRegression
 
-from climate_twin.config import PROPORCAO_TREINO
+from climate_twin.config import FRACAO_CALIBRACAO, FRACAO_TREINO
 from climate_twin.data import carregar_leituras
 
 LIMIAR_ERRO = 2.0  # °C: acima disso o erro é considerado grande
@@ -65,7 +65,7 @@ def regressao_linear(dados):
     Divisão cronológica: o modelo treina no início da série e é avaliado no restante,
     comparado com a persistência no mesmo trecho.
     """
-    corte = int(len(dados) * PROPORCAO_TREINO)
+    corte = int(len(dados) * (FRACAO_TREINO + FRACAO_CALIBRACAO))
     treino, teste = dados.iloc[:corte], dados.iloc[corte:]
 
     modelo = LinearRegression()

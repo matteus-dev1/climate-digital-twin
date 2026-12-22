@@ -1,116 +1,161 @@
 # Climate Digital Twin
 
-> [!NOTE]
-> Projeto em desenvolvimento. As funcionalidades descritas aqui já funcionam, mas ainda estou trabalhando em melhorias e novas etapas.
+[![testes](https://github.com/matteus-dev1/climate-digital-twin/actions/workflows/testes.yml/badge.svg)](https://github.com/matteus-dev1/climate-digital-twin/actions/workflows/testes.yml)
 
-Gêmeo digital de um sensor climático virtual (ENV-01). Os dados horários vêm da API Open-Meteo, são tratados como leituras de sensor, classificados por temperatura e usados para prever a temperatura das próximas horas e detectar anomalias, com explicações em linguagem natural.
+Gêmeo digital de um galpão industrial em Natal, RN. Ele acompanha o estado da instalação, prevê as próximas 12 horas, detecta leituras anormais, simula cenários **What-If** e testa cada recomendação antes de sugeri-la.
 
-![Monitoramento do sensor no dashboard](docs/images/monitoramento.gif)
+Os dados climáticos são históricos, da [Open-Meteo](https://open-meteo.com/), e chegam ao sistema uma leitura por vez, como se viessem de um sensor (ENV-01).
 
-## O que o projeto faz
+![O gêmeo digital recebendo uma leitura por hora](docs/images/monitoramento.gif)
 
-1. **Coleta** (`collector.py`): baixa o histórico da Open-Meteo e salva em `data/weather_data.csv`.
-2. **Sensor virtual** (`sensor.py`): simula o envio de leituras, uma por vez.
-3. **Gêmeo digital** (`twin.py`): classifica cada leitura (NORMAL, ALERTA, CRÍTICO) e mantém o histórico.
-4. **Baselines** (`baseline.py`): previsão por persistência e média móvel, comparadas com uma regressão linear.
-5. **Machine learning** (`ml/`): um modelo por horizonte (+1h, +2h, +3h), detecção de anomalias pelo erro do modelo e insights (o que aconteceu, causa provável, tendência e severidade).
-6. **Dashboard** (`dashboard/`): monitoramento em tempo simulado e uma aba com previsões, anomalias e insights.
+## O que ele responde
+
+| Pergunta | Tela | Como |
+|---|---|---|
+| Como está a instalação agora? | **Agora** | Estado atualizado a cada leitura; interior calculado por balanço de energia |
+| O que vai acontecer? | **Previsão** | Um modelo por horizonte, de 1 a 12 h, com faixa de incerteza |
+| E se o vento cair? E se eu ligar os exaustores? | **What-If** | Simulação do cenário contra a situação sem mudança |
+| O que devo fazer? | **Agora** e **What-If** | Combinações de ações simuladas; vence a menor que atinge o menor risco |
+| Essa leitura é normal? | **Anomalias** | Leitura comparada com a previsão feita uma hora antes |
+| Dá para confiar? | **Modelo** | Erros medidos em dados que os modelos nunca viram |
+
+![Simulação What-If com queda do vento](docs/images/what_if.png)
+
+## Como rodar
+
+Você precisa do [Git](https://git-scm.com/downloads) e do [Python 3.14](https://www.python.org/downloads/), a versão usada nos testes. Não é preciso chave de API nem baixar dados: eles já vêm no repositório.
+
+**1. Baixe o projeto**
+
+```bash
+git clone https://github.com/matteus-dev1/climate-digital-twin.git
+cd climate-digital-twin
+```
+
+**2. Crie um ambiente isolado, instale as bibliotecas e abra o dashboard**
+
+Windows (PowerShell):
+
+```powershell
+py -3.14 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m streamlit run dashboard/app.py
+```
+
+Linux e macOS:
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m streamlit run dashboard/app.py
+```
+
+O dashboard abre em http://localhost:8501. Na primeira vez, ele treina os modelos, o que leva cerca de 30 segundos. Para encerrar, pressione `Ctrl+C` no terminal.
+
+<details>
+<summary>Uso pelo terminal e testes</summary>
+
+Ative o ambiente antes: `.venv\Scripts\Activate.ps1` no Windows ou `source .venv/bin/activate` no Linux e macOS.
+
+```bash
+python -m climate_twin.sensor                                # sensor virtual
+python -m climate_twin.twin --inicio 2026-03-31 --pausa 0.2  # gêmeo digital
+python -m climate_twin.baseline                              # primeiros modelos, do mais simples à regressão
+python -m climate_twin.ml                                    # métricas e pior dia de anomalias
+python -m climate_twin.ml --instante "2026-03-01 12:00"      # insights e recomendação de um momento
+python -m climate_twin.collector                             # baixa dados atualizados (sobrescreve o CSV)
+
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+</details>
+
+## Como funciona
+
+```mermaid
+flowchart TD
+    A[Open-Meteo] --> B[Sensor virtual]
+    B --> C[Gêmeo digital<br>estado e balanço de energia]
+    B --> D[Machine learning<br>previsão e anomalias]
+    C --> E[What-If]
+    D --> E
+    C --> F[Insights]
+    D --> F
+    E --> G[Recomendações]
+```
+
+### Por que o What-If usa física
+
+Um modelo estatístico aprende o que costuma acontecer junto, não o que uma mudança causa. Na primeira versão deste projeto, baixar o vento de 14 para 5 km/h mudava a previsão em cerca de 0,01 °C, e aumentar o sol a *diminuía*.
+
+Por isso, o sistema divide o trabalho. O machine learning prevê o ar externo, e um balanço de energia calcula o que acontece dentro do galpão:
+
+```
+C · dTi/dt = K · (Te − Ti) + Q
+```
+
+- **Ti** e **Te**: temperaturas interna e externa.
+- **C**: quanto calor o galpão guarda por grau. É o que o faz reagir devagar.
+- **K**: troca de calor com o exterior. Cresce com o vento e com os exaustores.
+- **Q**: calor que entra, do sol no telhado e das máquinas.
+
+Com o vento em 5 km/h ao meio-dia de 24/09/2026 (eram 17 km/h), o galpão fica 2,0 °C mais quente uma hora depois.
+
+## Resultados
+
+Medidos nos últimos 20% da série (agosto de 2025 a setembro de 2026), que não entram no treino nem na calibração.
+
+**Temperatura: erro médio absoluto (°C)**
+
+| Horizonte | Persistência | Mesma hora ontem | Regressão linear | Gradient boosting |
+|---|---|---|---|---|
+| +1 h | 0,53 | 0,65 | 0,30 | **0,24** |
+| +3 h | 1,40 | 0,65 | 0,51 | **0,40** |
+| +6 h | 2,49 | 0,65 | 0,57 | **0,49** |
+| +12 h | 3,33 | 0,65 | 0,59 | **0,55** |
+
+- **Faixa de incerteza:** calibrada para conter 90% dos valores reais; conteve 89%.
+- **Chuva nas próximas 6 h:** erro (Brier) 36% menor que prever sempre a frequência média.
+- **Sensor com defeito:** um desvio simulado de 2 °C é marcado como anomalia em 95% das horas. Sem defeito, 2% das horas geram alarme.
+
+![Previsão de 12 horas contra o que aconteceu](docs/images/previsao.png)
+
+## Limitações
+
+- **O interior do galpão é calculado, não medido.** Os parâmetros em `instalacao.py` são valores típicos de um galpão metálico de 200 m². Servem para comparar cenários; para um prédio real, precisam ser ajustados com medições internas.
+- **Os dados são de reanálise**, isto é, reconstruídos por modelos meteorológicos, e não de uma estação no local.
+- **O cenário vale pelas 12 horas inteiras.** Vento e sol futuros repetem o dia anterior, e a chuva continua como está.
+- **As causas das anomalias são regras simples.** Indicam uma causa provável, não provam a causa.
+- **A probabilidade de anomalia** do What-If mede o quanto um estado é incomum para o mês e a hora, supondo que 5% dos estados são anormais.
+- **O risco térmico** usa as faixas do índice de calor da NOAA e não substitui uma avaliação de segurança do trabalho.
 
 ## Estrutura
 
 ```
-climate-digital-twin/
-├── data/
-│   └── weather_data.csv
-├── climate_twin/
-│   ├── config.py        constantes compartilhadas
-│   ├── data.py          leitura do CSV
-│   ├── collector.py     coleta da API
-│   ├── sensor.py        sensor virtual
-│   ├── twin.py          gêmeo digital
-│   ├── baseline.py      baselines e regressão simples
-│   ├── stats.py         máximo de temperatura e leituras críticas
-│   └── ml/
-│       ├── features.py      features de hora e temperaturas defasadas
-│       ├── model.py         treino por horizonte e comparação com o baseline
-│       ├── anomalies.py     detecção e agrupamento em eventos
-│       ├── insights.py      frases, causa, tendência, severidade e resumo
-│       ├── exploration.py   análises por hora e comparação de detectores
-│       ├── plots.py         figuras do matplotlib
-│       ├── pipeline.py      treinar() e analisar()
-│       └── __main__.py      saída resumida no terminal
-├── dashboard/
-│   ├── app.py           dashboard principal
-│   └── ml_tab.py        aba de machine learning
-├── docs/images/         imagens usadas neste README
-├── LICENSE
-├── README.md
-└── requirements.txt
+climate_twin/
+├── collector.py       coleta da Open-Meteo
+├── data.py            leitura e verificação da série
+├── sensor.py          sensor virtual
+├── twin.py            estado do gêmeo digital
+├── instalacao.py      balanço de energia, sensação térmica e risco
+├── cenarios.py        What-If
+├── recomendacoes.py   ações testadas no gêmeo
+├── situacao.py        insights do momento atual
+├── baseline.py        primeiros modelos, para comparação
+├── stats.py           recordes de temperatura
+├── config.py          constantes
+└── ml/                previsão, anomalias e insights de anomalias
+dashboard/             interface em Streamlit
+tests/                 testes automatizados
 ```
-
-A lógica em `climate_twin/ml/` não imprime nem desenha nada: devolve dados e figuras. O terminal e o dashboard são duas formas de exibir o mesmo resultado.
-
-## Como rodar
-
-Requer Python 3.11 ou superior (exigência do pandas 3); testado com Python 3.14. Execute todos os comandos a partir da raiz do projeto.
-
-```bash
-pip install -r requirements.txt
-
-python -m climate_twin.collector          # baixa os dados (opcional, o CSV já vem no repositório)
-python -m climate_twin.sensor             # sensor virtual
-python -m climate_twin.twin               # gêmeo digital
-python -m climate_twin.baseline           # baselines e regressão simples
-python -m climate_twin.stats              # máximo de temperatura
-
-python -m climate_twin.ml                 # resumo do dia com mais anomalias
-python -m climate_twin.ml --dia 2026-03-31
-python -m climate_twin.ml --graficos      # abre também os gráficos
-
-streamlit run dashboard/app.py            # dashboard
-```
-
-## Resultados
-
-Erro médio absoluto no conjunto de teste (últimos 20% da série, cerca de 10 mil horas), comparado com o baseline de persistência (a temperatura futura é igual à atual):
-
-| Horizonte | Modelo | Baseline |
-|-----------|--------|----------|
-| +1h       | 0,36 °C | 0,53 °C |
-| +2h       | 0,66 °C | 0,98 °C |
-| +3h       | 0,91 °C | 1,40 °C |
-
-![Previsões de +1h, +2h e +3h contra a temperatura real](docs/images/previsoes.png)
-
-Uma anomalia é um erro do modelo +1h acima do limite (média + 2 desvios padrão dos resíduos):
-
-![Resíduos do modelo e anomalias detectadas](docs/images/residuos.png)
-
-Cada anomalia vira um insight com severidade, causa provável e tendência:
-
-![Insights das anomalias no dashboard](docs/images/insights.png)
-
-## Decisões e limitações
-
-- A divisão treino/teste é cronológica, para o modelo não ver o futuro durante o treino.
-- Os horários exibidos nos insights são o horário alvo, isto é, a hora a que a temperatura prevista se refere (leitura + h).
-- Anomalia significa que o modelo errou muito, não que o clima foi extremo. Um modelo fraco gera falsas anomalias.
-- O limite global é calculado sobre os mesmos resíduos que ele julga. O detector calibrado no treino evita isso.
-- A regressão linear é simples e a hora do dia entra como número comum (23 e 0 ficam distantes).
-- As regras de causa provável são heurísticas, com limites escolhidos à mão em `config.py`. Indicam uma causa provável, não provam causalidade. As regras olham as condições do horário alvo (o da anomalia), não as da leitura.
 
 ## Próximos passos
 
-1. **Simulação What-If**: permitir que o usuário altere variáveis do estado atual (temperatura, umidade, vento, radiação solar) e observe o estado futuro previsto. É o coração do gêmeo digital: experimentar cenários.
-
-   `Estado atual + mudanças What-If → modelo preditivo → estado futuro → análise de impacto`
-
-2. **Recomendações automáticas**: sugerir ações a partir do estado, da previsão e dos cenários What-If. Exemplo: "Com menor ventilação, a temperatura prevista aumenta. Considere aumentar a ventilação artificial."
-
-   `Estado → previsão → What-If → recomendação`
+- Ajustar os parâmetros do galpão com medições internas reais.
+- Receber leituras ao vivo em vez de históricas.
+- Guardar as leituras em um banco de séries temporais.
 
 ## Licença e créditos
 
-O código está sob a licença MIT; veja o arquivo [LICENSE](LICENSE).
-
-Dados meteorológicos: [Open-Meteo](https://open-meteo.com/), licenciados sob [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Código sob a licença MIT; veja [LICENSE](LICENSE). Dados meteorológicos: [Open-Meteo](https://open-meteo.com/), sob [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

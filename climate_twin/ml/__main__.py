@@ -1,62 +1,85 @@
-"""Executa o pipeline de ML no terminal com saída resumida.
+"""Treina os modelos e resume previsão, anomalias e recomendação no terminal.
 
 Uso:
-    python -m climate_twin.ml                    # resumo do dia com mais anomalias
-    python -m climate_twin.ml --dia 2026-03-31   # resumo de um dia específico
-    python -m climate_twin.ml --graficos         # abre também os gráficos
+    python -m climate_twin.ml                               # métricas e pior dia
+    python -m climate_twin.ml --dia 2026-03-31              # anomalias de um dia
+    python -m climate_twin.ml --instante "2026-03-01 12:00" # recomendação para um momento
 """
 
 import argparse
 import sys
 
-import matplotlib.pyplot as plt
 import pandas as pd
 
-from climate_twin.config import DURACAO_MINIMA
-from climate_twin.ml.insights import formatar_resumo, resumir_periodo
-from climate_twin.ml.model import comparar_com_baseline
-from climate_twin.ml.pipeline import analisar, treinar
-from climate_twin.ml.plots import figura_previsoes, figura_residuos
+from climate_twin.cenarios import montar_contexto, simular
+from climate_twin.ml.anomalies import agrupar_eventos, testar_falhas
+from climate_twin.ml.insights import dia_com_mais_anomalias, filtrar_periodo, montar_insights
+from climate_twin.ml.pipeline import treinar
+from climate_twin.recomendacoes import recomendar
+from climate_twin.situacao import gerar_insights
 
 
 def data(texto):
-    """Converte o --dia em Timestamp; data inválida vira erro do argparse, sem traceback."""
+    """Data inválida vira erro do argparse, sem traceback."""
     try:
         return pd.Timestamp(texto)
     except ValueError:
         raise argparse.ArgumentTypeError(f"data inválida: {texto!r} (use AAAA-MM-DD)")
 
 
+def mostrar_metricas(pacote):
+    print("\nTEMPERATURA: erro médio absoluto no teste (°C)")
+    print(pacote.temperatura.metricas.round(2).to_string())
+    print("\nUMIDADE: erro médio absoluto no teste (pontos percentuais)")
+    print(pacote.umidade.metricas.round(2).to_string())
+    c = pacote.chuva
+    print(f"\nCHUVA: Brier {c.brier:.3f} (referência {c.brier_referencia:.3f})")
+    print("\nDETECTOR: fração das horas sinalizadas com o sensor desviado")
+    print(testar_falhas(pacote.deteccao).round(3).to_string())
+
+
+def mostrar_anomalias(pacote, dia):
+    insights = montar_insights(pacote)
+    eventos = agrupar_eventos(insights["instante"])
+    print(f"\nANOMALIAS NO TESTE: {len(insights)} | eventos com horas seguidas: {len(eventos)}")
+    if insights.empty:
+        return
+    dia = dia_com_mais_anomalias(insights) if dia is None else dia.normalize()
+    do_dia = filtrar_periodo(insights, dia, dia)
+    print(f"{dia:%d/%m/%Y}: {len(do_dia)} anomalia(s)")
+    for a in do_dia.itertuples():
+        print(f"  [{a.severidade}] {a.frase}")
+
+
+def mostrar_instante(pacote, instante):
+    ctx = montar_contexto(pacote, instante)
+    print(f"\nSITUAÇÃO EM {instante:%d/%m/%Y %H:%M}")
+    for pergunta, frases in gerar_insights(pacote, ctx, simular(ctx)).items():
+        print(f"  {pergunta}")
+        for frase in frases:
+            print(f"    - {frase}")
+    r = recomendar(ctx)
+    print(f"  Recomendação: {r.titulo}\n    {r.texto}")
+
+
 def main():
     # No Windows, a saída redirecionada usa cp1252, que não tem caracteres como "→"
     sys.stdout.reconfigure(encoding="utf-8")
-
-    parser =argparse.ArgumentParser(prog="python -m climate_twin.ml",
-                                    description="Previsão, anomalias e insights.")
-    parser.add_argument("--dia", type=data, help="dia do resumo (AAAA-MM-DD); padrão: dia com mais anomalias")
-    parser.add_argument("--graficos", action="store_true", help="abre os gráficos ao final")
+    parser = argparse.ArgumentParser(prog="python -m climate_twin.ml", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dia", type=data, help="dia das anomalias (AAAA-MM-DD)")
+    parser.add_argument("--instante", type=data, help="momento a analisar")
     args = parser.parse_args()
 
-    resultados = treinar()
-    analise = analisar(resultados)
-
-    print("Erro médio por horizonte (modelo vs baseline, em °C):")
-    for h, res in resultados.items():
-        m = comparar_com_baseline(res)
-        vencedor = "modelo melhor" if m["modelo_ganhou"] else "baseline melhor"
-        print(f"  +{h}h: {m['modelo']:.2f} vs {m['baseline']:.2f} ({vencedor})")
-
-    print(f"\nAnomalias: {len(analise['indices'])} (limite de {analise['limite']:.2f} °C) | "
-        f"eventos com {DURACAO_MINIMA}+ seguidas: {len(analise['eventos_filtrados'])}\n")
-
-    resumo = resumir_periodo(analise["insights"], inicio=args.dia)
-    print("\n".join(formatar_resumo(resumo)))
-
-    if args.graficos:
-        figura_previsoes(resultados)
-        figura_residuos(analise["ts_alvo"], analise["residuos"],
-                        analise["limite"], analise["indices"])
-        plt.show()
+    print("Treinando os modelos (cerca de 20 segundos)...")
+    pacote = treinar()
+    if args.instante is not None:
+        if not pacote.inicio_teste <= args.instante <= pacote.df.index[-1]:
+            parser.error(f"--instante precisa estar entre {pacote.inicio_teste} e {pacote.df.index[-1]}")
+        mostrar_instante(pacote, args.instante.floor("h"))
+    else:
+        mostrar_metricas(pacote)
+        mostrar_anomalias(pacote, args.dia)
 
 
 if __name__ == "__main__":
