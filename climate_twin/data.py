@@ -19,9 +19,13 @@ def carregar_serie(caminho=CAMINHO_CSV):
     Todo o resto do projeto conta linhas como se fossem horas; um buraco deslocaria
     as previsões sem dar erro.
     """
-    df = carregar_leituras(caminho=caminho).set_index("timestamp")
+    return verificar_serie(carregar_leituras(caminho=caminho).set_index("timestamp"), caminho)
+
+
+def verificar_serie(df, origem):
+    """Devolve a própria série, ou erro se houver valores vazios ou horas faltando."""
     if df[VARIAVEIS].isna().any().any():
-        raise ValueError(f"{caminho} tem valores vazios. Rode a coleta novamente.")
+        raise ValueError(f"{origem}: há valores vazios. Rode a coleta novamente.")
     if not (df.index.to_series().diff().dropna() == pd.Timedelta(hours=1)).all():
-        raise ValueError(f"{caminho} não é uma série horária contínua. Rode a coleta novamente.")
+        raise ValueError(f"{origem}: a série horária não é contínua. Rode a coleta novamente.")
     return df

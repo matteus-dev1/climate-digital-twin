@@ -17,24 +17,32 @@ from climate_twin.config import (
 STATUS = ("NORMAL", "ATENÇÃO", "ANOMALIA")
 
 
-def detectar(real, previsto_1h, i_calib, i_teste):
-    """Compara cada leitura com a previsão de +1h feita uma hora antes.
-
-    Os limites são quantis do erro na calibração, por hora do dia: o meio-dia é
-    naturalmente menos previsível que a madrugada. Devolve calibração e teste.
-    """
-    d = pd.DataFrame({"real": real, "previsto": previsto_1h.shift(1)}).iloc[i_calib:]
+def _erros(real, previsto_1h):
+    """Cada leitura ao lado da previsão de +1h feita uma hora antes."""
+    d = pd.DataFrame({"real": real, "previsto": previsto_1h.shift(1)})
     d["erro"] = d["real"] - d["previsto"]
-    absoluto = d["erro"].abs()
+    return d
 
-    calibracao = absoluto.iloc[1:i_teste - i_calib]  # a 1ª foi prevista ainda no treino
-    por_hora = calibracao.groupby(calibracao.index.hour)
-    d["limite_atencao"] = por_hora.quantile(QUANTIL_ATENCAO).reindex(d.index.hour).to_numpy()
-    d["limite_anomalia"] = por_hora.quantile(QUANTIL_ANOMALIA).reindex(d.index.hour).to_numpy()
+
+def calibrar_limites(real, previsto_1h, i_calib, i_teste):
+    """Quantis do erro na calibração, por hora do dia: o meio-dia é naturalmente menos
+    previsível que a madrugada."""
+    # A 1ª leitura da calibração foi prevista ainda no treino
+    absoluto = _erros(real, previsto_1h)["erro"].iloc[i_calib + 1:i_teste].abs()
+    por_hora = absoluto.groupby(absoluto.index.hour)
+    return pd.DataFrame({"limite_atencao": por_hora.quantile(QUANTIL_ATENCAO),
+                         "limite_anomalia": por_hora.quantile(QUANTIL_ANOMALIA)})
+
+
+def detectar(real, previsto_1h, limites):
+    """Classifica cada leitura pelo erro da previsão, segundo os limites da hora do dia."""
+    d = _erros(real, previsto_1h).dropna()
+    for coluna in limites:
+        d[coluna] = limites[coluna].reindex(d.index.hour).to_numpy()
+    absoluto = d["erro"].abs()
     d["status"] = np.select(
         [absoluto > d["limite_anomalia"], absoluto > d["limite_atencao"]],
         [STATUS[2], STATUS[1]], default=STATUS[0])
-    d["periodo"] = np.where(np.arange(len(d)) < i_teste - i_calib, "calibração", "teste")
     return d
 
 
@@ -50,9 +58,9 @@ def agrupar_eventos(instantes, duracao_minima=DURACAO_MINIMA):
 def testar_falhas(deteccao, desvios=(0.5, 1.0, 1.5, 2.0, 3.0)):
     """Simula um sensor que passa a ler `desvio` °C a mais e mede quantas vezes é pego.
 
-    Desvio 0 é a taxa de alarme sem falha nenhuma. Só usa o teste.
+    Desvio 0 é a taxa de alarme sem falha nenhuma.
     """
-    t = deteccao[deteccao["periodo"] == "teste"]
+    t = deteccao
     linhas = []
     for desvio in (0.0, *desvios):
         # Metade das falhas para cima, metade para baixo

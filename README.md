@@ -4,7 +4,10 @@
 
 Gêmeo digital de um galpão industrial em Natal, RN. Ele acompanha o estado da instalação, prevê as próximas 12 horas, detecta leituras anormais, simula cenários **What-If** e testa cada recomendação antes de sugeri-la.
 
-Os dados climáticos são históricos, da [Open-Meteo](https://open-meteo.com/), e chegam ao sistema uma leitura por vez, como se viessem de um sensor (ENV-01).
+Os dados climáticos são da [Open-Meteo](https://open-meteo.com/) e chegam ao sistema uma leitura por vez, como se viessem de um sensor (ENV-01). Há dois modos:
+
+- **Histórico:** reproduz qualquer momento desde agosto de 2025 e compara a previsão com o que aconteceu de fato. Funciona sem internet.
+- **Ao vivo:** busca as condições atuais de Natal e se atualiza a cada hora. Não precisa de servidor nem de chave de API.
 
 ![O gêmeo digital recebendo uma leitura por hora](docs/images/monitoramento.gif)
 
@@ -19,11 +22,13 @@ Os dados climáticos são históricos, da [Open-Meteo](https://open-meteo.com/),
 | Essa leitura é normal? | **Anomalias** | Leitura comparada com a previsão feita uma hora antes |
 | Dá para confiar? | **Modelo** | Erros medidos em dados que os modelos nunca viram |
 
+![Modo Ao vivo, com as condições de Natal em 22/12/2026](docs/images/ao_vivo.png)
+
 ![Simulação What-If com queda do vento](docs/images/what_if.png)
 
 ## Como rodar
 
-Você precisa do [Git](https://git-scm.com/downloads) e do [Python 3.14](https://www.python.org/downloads/), a versão usada nos testes. Não é preciso chave de API nem baixar dados: eles já vêm no repositório.
+Você precisa do [Git](https://git-scm.com/downloads) e do [Python 3.14](https://www.python.org/downloads/), a versão usada nos testes. Não é preciso chave de API nem baixar dados: o histórico já vem no repositório. Só o modo Ao vivo usa a internet.
 
 **1. Baixe o projeto**
 
@@ -63,6 +68,7 @@ python -m climate_twin.twin --inicio 2026-03-31 --pausa 0.2  # gêmeo digital
 python -m climate_twin.baseline                              # primeiros modelos, do mais simples à regressão
 python -m climate_twin.ml                                    # métricas e pior dia de anomalias
 python -m climate_twin.ml --instante "2026-03-01 12:00"      # insights e recomendação de um momento
+python -m climate_twin.ml --ao-vivo                          # o mesmo, para agora
 python -m climate_twin.collector                             # baixa dados atualizados (sobrescreve o CSV)
 
 pip install -r requirements-dev.txt
@@ -75,7 +81,7 @@ python -m pytest
 
 ```mermaid
 flowchart TD
-    A[Open-Meteo] --> B[Sensor virtual]
+    A[Open-Meteo<br>histórico ou ao vivo] --> B[Sensor virtual]
     B --> C[Gêmeo digital<br>estado e balanço de energia]
     B --> D[Machine learning<br>previsão e anomalias]
     C --> E[What-If]
@@ -119,13 +125,16 @@ Medidos nos últimos 20% da série (agosto de 2025 a setembro de 2026), que não
 - **Chuva nas próximas 6 h:** erro (Brier) 36% menor que prever sempre a frequência média.
 - **Sensor com defeito:** um desvio simulado de 2 °C é marcado como anomalia em 95% das horas. Sem defeito, 2% das horas geram alarme.
 
+**Nos dados mais recentes** (25 de setembro a 22 de dezembro de 2026, cerca de 2.100 horas baixadas depois do treino), o desempenho se manteve: erro de 0,20 °C em 1 h e de 0,51 °C em 12 h, com 1,3% das horas marcadas como anomalia.
+
 ![Previsão de 12 horas contra o que aconteceu](docs/images/previsao.png)
 
 ## Limitações
 
 - **O interior do galpão é calculado, não medido.** Os parâmetros em `instalacao.py` são valores típicos de um galpão metálico de 200 m². Servem para comparar cenários; para um prédio real, precisam ser ajustados com medições internas.
-- **Os dados são de reanálise**, isto é, reconstruídos por modelos meteorológicos, e não de uma estação no local.
-- **O cenário vale pelas 12 horas inteiras.** Vento e sol futuros repetem o dia anterior, e a chuva continua como está.
+- **Os dados são estimativas de modelos meteorológicos**, não medições de uma estação no local. Isso vale também para o modo Ao vivo.
+- **O modo Ao vivo só coleta com o dashboard aberto.** Ele não guarda as leituras nem envia alertas.
+- **O cenário vale pelas 12 horas inteiras.** Ao vivo, vento, sol e chuva futuros vêm da previsão da Open-Meteo. No histórico, vento e sol repetem o dia anterior, e a chuva continua como está.
 - **As causas das anomalias são regras simples.** Indicam uma causa provável, não provam a causa.
 - **A probabilidade de anomalia** do What-If mede o quanto um estado é incomum para o mês e a hora, supondo que 5% dos estados são anormais.
 - **O risco térmico** usa as faixas do índice de calor da NOAA e não substitui uma avaliação de segurança do trabalho.
@@ -134,7 +143,7 @@ Medidos nos últimos 20% da série (agosto de 2025 a setembro de 2026), que não
 
 ```
 climate_twin/
-├── collector.py       coleta da Open-Meteo
+├── collector.py       coleta da Open-Meteo, histórica e ao vivo
 ├── data.py            leitura e verificação da série
 ├── sensor.py          sensor virtual
 ├── twin.py            estado do gêmeo digital
@@ -153,8 +162,8 @@ tests/                 testes automatizados
 ## Próximos passos
 
 - Ajustar os parâmetros do galpão com medições internas reais.
-- Receber leituras ao vivo em vez de históricas.
-- Guardar as leituras em um banco de séries temporais.
+- Coletar o tempo todo e guardar as leituras em um banco de séries temporais.
+- Receber dados de um sensor físico, como um ESP32.
 
 ## Licença e créditos
 

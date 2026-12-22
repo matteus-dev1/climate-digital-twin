@@ -8,6 +8,7 @@ CAMINHO_CSV = RAIZ / "data" / "weather_data.csv"
 ID_SENSOR = "ENV-01"
 LOCAL = "Natal, RN"
 LATITUDE, LONGITUDE = -5.795, -35.209
+FUSO = "America/Sao_Paulo"  # mesma hora de Natal
 
 # Status térmico do ar externo
 LIMITE_ALERTA = 30.0   # °C

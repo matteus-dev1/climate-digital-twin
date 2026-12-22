@@ -8,6 +8,9 @@ Como cada mudança chega ao resultado:
   estatístico não serve para isso: ele aprende o que costuma acontecer junto, não o que uma
   mudança causa.
 
+No modo ao vivo, vento, sol e chuva futuros vêm da previsão da API; no histórico, supõe-se que
+vento e sol repetem o dia anterior e que a chuva continua como está.
+
 O cenário vale por todo o horizonte: vento 9 km/h menor agora é 9 km/h menor nas próximas horas.
 """
 
@@ -47,14 +50,20 @@ def montar_contexto(pacote, instante):
     horizontes = pacote.temperatura.previsto.columns
     futuro = instante + pd.to_timedelta(horizontes, unit="h")
 
-    # Vento e sol: mesmo valor da mesma hora no dia anterior. Chuva: continua como está
-    ontem = pacote.df.reindex(futuro - pd.Timedelta(hours=24))
+    externa = pacote.previsao_externa
+    if externa is not None and instante == pacote.df.index[-1]:
+        # Ao vivo: a previsão da API. Só na última leitura; antes dela seria espiar o futuro
+        forcantes = externa.reindex(futuro)
+    else:
+        # Vento e sol: mesmo valor da mesma hora no dia anterior. Chuva: continua como está
+        forcantes = pacote.df.reindex(futuro - pd.Timedelta(hours=24)).assign(
+            precipitation=gemeo.estado.leitura["precipitation"])
     previsto = pd.DataFrame({
         "temperature": pacote.temperatura.previsto.loc[instante],
         "humidity": pacote.umidade.previsto.loc[instante],
-        "wind_speed": ontem["wind_speed"].to_numpy(),
-        "solar_radiation": ontem["solar_radiation"].to_numpy(),
-        "precipitation": gemeo.estado.leitura["precipitation"],
+        "wind_speed": forcantes["wind_speed"].to_numpy(),
+        "solar_radiation": forcantes["solar_radiation"].to_numpy(),
+        "precipitation": forcantes["precipitation"].to_numpy(),
     }, index=horizontes)
     if previsto.isna().any().any():
         raise ValueError(f"Não há histórico suficiente para simular a partir de {instante}.")

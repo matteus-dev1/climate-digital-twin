@@ -80,9 +80,10 @@ def previsao(pacote, ctx):
         coluna.metric(f"Temperatura externa em {h} h", f"{t:.1f} °C",
                       f"± {ctx.margem_temperatura[h]:.1f} °C", delta_color="off", delta_arrow="off", border=True)
 
-    conferir = st.toggle("Mostrar o que aconteceu de fato", value=True,
-                         help="Os dados são históricos, então dá para conferir a previsão. "
-                              "O modelo não teve acesso a essas leituras.")
+    ha_futuro = ctx.instante < pacote.df.index[-1]  # ao vivo não há o que conferir ainda
+    conferir = ha_futuro and st.toggle("Mostrar o que aconteceu de fato", value=True,
+                                       help="Os dados são históricos, então dá para conferir a previsão. "
+                                            "O modelo não teve acesso a essas leituras.")
     for variavel, previsoes, titulo in (("temperature", pacote.temperatura, "Temperatura externa"),
                                         ("humidity", pacote.umidade, "Umidade externa")):
         observado = pacote.df.loc[:ctx.instante, variavel].tail(24)
@@ -222,19 +223,19 @@ def what_if(pacote, ctx):
 
 # ===== Anomalias =====
 @st.cache_data(show_spinner=False)
-def _insights_de_anomalias(_pacote, versao):
+def _insights_de_anomalias(_pacote, versao, ultima_leitura):
     return montar_insights(_pacote)
 
 
 def anomalias(pacote, ctx, versao):
-    todas = _insights_de_anomalias(pacote, versao)
+    todas = _insights_de_anomalias(pacote, versao, pacote.df.index[-1])
     ate_agora = todas[todas["instante"] <= ctx.instante]
-    d = pacote.deteccao_teste.loc[:ctx.instante]
+    d = pacote.deteccao.loc[:ctx.instante]
     semana = d.tail(24 * 7)
 
     colunas = st.columns(3)
     colunas[0].metric("Anomalias nos últimos 7 dias", int((semana["status"] == "ANOMALIA").sum()), border=True)
-    colunas[1].metric("Anomalias desde o início do teste", len(ate_agora), border=True)
+    colunas[1].metric(f"Anomalias desde {d.index[0]:%d/%m/%Y}", len(ate_agora), border=True)
     colunas[2].metric("Eventos com horas seguidas", len(agrupar_eventos(ate_agora["instante"])), border=True)
 
     st.subheader("Erro do sensor contra o modelo, últimos 7 dias")
@@ -261,13 +262,13 @@ def anomalias(pacote, ctx, versao):
         st.subheader("O detector pega um sensor com defeito?")
         grafico(graficos.barras(falhas, "Desvio (°C)", "Anomalia", "desvio somado ao sensor (°C)",
                                 "horas marcadas como anomalia", ".0%", dominio=[0, 1.08]))
-        st.caption("Falha simulada em todas as horas do teste. Com desvio 0, a barra é a taxa de alarme sem defeito.")
+        st.caption("Falha simulada em todas as horas do período. Com desvio 0, a barra é a taxa de alarme sem defeito.")
     with direita:
         horas = d.loc[d["status"] == "ANOMALIA"].groupby(lambda t: t.hour).size()
         st.subheader("Em que horas acontecem")
         por_hora = horas.reindex(range(24), fill_value=0).rename("n").rename_axis("hora").reset_index()
         grafico(graficos.barras(por_hora, "hora", "n", "hora do dia", "anomalias", "d", largura=14))
-        st.caption("Anomalias por hora do dia, do início do teste até o momento escolhido.")
+        st.caption("Anomalias por hora do dia, no mesmo período.")
 
 
 # ===== Modelo =====
@@ -288,8 +289,8 @@ def modelo(pacote):
         st.dataframe(pacote.umidade.metricas.round(3))
     st.markdown(f"""
 **Como foi avaliado.** Os dados estão divididos em ordem cronológica: 60% para treino, 20% para calibrar
-margens e limites, e 20% para teste. O dashboard só mostra o período de teste (a partir de
-{pacote.inicio_teste:%d/%m/%Y}), que os modelos nunca viram.
+margens e limites, e 20% para teste. O dashboard só mostra leituras que os modelos nunca viram: o período de
+teste (a partir de {pacote.inicio_teste:%d/%m/%Y}) e, no modo Ao vivo, os dados atuais.
 
 **O que é medido e o que é calculado.** As condições externas vêm da Open-Meteo. O interior do galpão é
 calculado por um balanço de energia com parâmetros típicos e não foi comparado com medições reais.

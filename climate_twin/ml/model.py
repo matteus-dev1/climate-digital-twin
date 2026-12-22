@@ -25,16 +25,36 @@ class Previsao:
     previsto: pd.DataFrame   # linha = leitura, coluna = horizonte (h)
     margem: pd.Series        # por horizonte: faixa = previsto ± margem
     metricas: pd.DataFrame   # erro médio absoluto no teste e cobertura da faixa
+    modelos: dict            # por horizonte, para prever leituras novas
+    limites: tuple           # menor e maior valor possível da variável
+
+    def prever(self, X, serie):
+        """Previsões para leituras novas, no mesmo formato de `previsto`."""
+        return pd.DataFrame({h: _prever(m, _entrada(X, serie, h), self.limites)
+                             for h, m in self.modelos.items()})
+
+
+def _entrada(X, serie, h):
+    return X.assign(ontem=mesma_hora_ontem(serie, h))
+
+
+def _prever(modelo, Xh, limites):
+    """Previsão de cada linha; NaN onde ainda não há passado suficiente."""
+    validas = Xh.notna().all(axis=1).to_numpy()
+    p = pd.Series(np.nan, index=Xh.index)
+    if validas.any():
+        p[validas] = np.clip(modelo.predict(Xh[validas]), *limites)
+    return p
 
 
 def treinar_variavel(X, serie, horizontes, i_calib, i_teste, limites=(-np.inf, np.inf)):
     """Treina um modelo por horizonte e o compara com três referências."""
     n = len(serie)
-    previsto, margem, metricas = {}, {}, {}
+    previsto, margem, metricas, modelos = {}, {}, {}, {}
 
     for h in horizontes:
         y = serie.shift(-h)
-        Xh = X.assign(ontem=mesma_hora_ontem(serie, h))
+        Xh = _entrada(X, serie, h)
         validas = Xh.notna().all(axis=1).to_numpy()
         posicao = np.arange(n)
         # Cada parte termina h linhas antes da seguinte: nenhum alvo cai na parte de outra
@@ -44,8 +64,8 @@ def treinar_variavel(X, serie, horizontes, i_calib, i_teste, limites=(-np.inf, n
 
         modelo = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.08, random_state=0)
         modelo.fit(Xh[treino], y[treino])
-        p = pd.Series(np.nan, index=serie.index)
-        p[validas] = np.clip(modelo.predict(Xh[validas]), *limites)
+        modelos[h] = modelo
+        p = _prever(modelo, Xh, limites)
 
         linear = LinearRegression().fit(Xh[treino], y[treino])
 
@@ -64,7 +84,7 @@ def treinar_variavel(X, serie, horizontes, i_calib, i_teste, limites=(-np.inf, n
 
     tabela = pd.DataFrame(metricas).T
     tabela.index.name = "h"
-    return Previsao(pd.DataFrame(previsto), pd.Series(margem), tabela)
+    return Previsao(pd.DataFrame(previsto), pd.Series(margem), tabela, modelos, limites)
 
 
 @dataclass
@@ -73,6 +93,17 @@ class PrevisaoChuva:
     brier: float               # erro quadrático médio da probabilidade no teste (menor é melhor)
     brier_referencia: float    # idem, prevendo sempre a frequência do treino
     frequencia: float          # frequência de chuva relevante no treino
+    modelo: object             # classificador, para prever leituras novas
+
+    def prever(self, X):
+        return _probabilidade(self.modelo, X)
+
+
+def _probabilidade(modelo, X):
+    validas = X.notna().all(axis=1).to_numpy()
+    p = pd.Series(np.nan, index=X.index)
+    p[validas] = modelo.predict_proba(X[validas])[:, 1]
+    return p
 
 
 def treinar_chuva(X, chuva, i_calib, i_teste, janela=JANELA_CHUVA, minimo=CHUVA_RELEVANTE):
@@ -86,14 +117,14 @@ def treinar_chuva(X, chuva, i_calib, i_teste, janela=JANELA_CHUVA, minimo=CHUVA_
 
     modelo = HistGradientBoostingClassifier(max_iter=120, learning_rate=0.05, random_state=0)
     modelo.fit(X[treino], y[treino])
-    p = pd.Series(np.nan, index=X.index)
-    p[validas] = modelo.predict_proba(X[validas])[:, 1]
+    p = _probabilidade(modelo, X)
     frequencia = float(y[treino].mean())
     return PrevisaoChuva(
         probabilidade=p,
         brier=float(((p - y)[teste] ** 2).mean()),
         brier_referencia=float(((frequencia - y)[teste] ** 2).mean()),
         frequencia=frequencia,
+        modelo=modelo,
     )
 
 

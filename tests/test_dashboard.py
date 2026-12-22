@@ -3,16 +3,24 @@
 from pathlib import Path
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
+
+from climate_twin.ml import pipeline
 
 APP = str(Path(__file__).resolve().parent.parent / "dashboard" / "app.py")
 
 
 @pytest.fixture(scope="module")
-def app():
-    at = AppTest.from_file(APP, default_timeout=180).run()
-    assert not at.exception
-    return at
+def app(pacote):
+    """Dashboard com os modelos que a sessão de testes já treinou."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(pipeline, "treinar", lambda *a, **k: pacote)
+        st.cache_resource.clear()
+        at = AppTest.from_file(APP, default_timeout=60).run()
+        assert not at.exception
+        yield at
+    st.cache_resource.clear()
 
 
 def abrir(app, tela):

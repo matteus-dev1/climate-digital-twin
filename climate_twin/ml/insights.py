@@ -55,8 +55,8 @@ def classificar_severidade(erro, limite):
 
 
 def montar_insights(pacote):
-    """Uma linha por anomalia do período de teste."""
-    d = pacote.deteccao_teste
+    """Uma linha por anomalia do período coberto pelo pacote."""
+    d = pacote.deteccao
     anterior = pacote.df["temperature"].shift(1)
     linhas = []
     for instante, a in d[d["status"] == "ANOMALIA"].iterrows():

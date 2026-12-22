@@ -15,17 +15,36 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # permite impor
 
 import telas
 from climate_twin.cenarios import montar_contexto
-from climate_twin.config import CAMINHO_CSV, ID_SENSOR, LOCAL
-from climate_twin.ml.pipeline import treinar
+from climate_twin.collector import ErroDeColeta, baixar_recentes
+from climate_twin.config import CAMINHO_CSV, FUSO, ID_SENSOR, LOCAL
+from climate_twin.ml.pipeline import ao_vivo, treinar
 
 PAUSA = 1.5  # segundos entre leituras na reprodução
 HORA = pd.Timedelta(hours=1)
+HISTORICO, AO_VIVO = "Histórico", "Ao vivo"
 
 
 @st.cache_resource(show_spinner="Treinando os modelos (só na primeira vez, cerca de 30 segundos)...")
 def carregar(caminho, modificado_em):
     """Treina uma vez; `modificado_em` refaz o treino quando o CSV muda."""
     return treinar(caminho)
+
+
+@st.cache_resource(show_spinner="Buscando as condições atuais...", max_entries=2)
+def carregar_ao_vivo(_pacote, versao, hora):
+    """Busca as leituras uma vez por hora, para todos os visitantes. Falhas não ficam em cache."""
+    return ao_vivo(_pacote, *baixar_recentes(hora))
+
+
+def hora_atual():
+    return pd.Timestamp.now(tz=FUSO).tz_localize(None).floor("h")
+
+
+@st.fragment(run_every=30)
+def aguardar_proxima_hora(hora):
+    """Recarrega a página quando a hora vira; até lá, não mexe em nada."""
+    if hora_atual() > hora:
+        st.rerun(scope="app")
 
 
 def mover(horas, inicio, fim):
@@ -45,7 +64,9 @@ def ler_controles(inicio, fim):
 
 
 def relogio(inicio, fim):
-    """Controles do instante. O relógio é a única coisa que as telas têm em comum."""
+    """Controles do instante no modo histórico."""
+    if "dia" not in st.session_state:  # o Streamlit descarta controles que saíram da tela
+        ir_para(st.session_state.dia_hora)
     with st.container(horizontal=True, vertical_alignment="bottom"):
         st.date_input("Dia", key="dia", min_value=inicio.date(), max_value=fim.date(),
                       format="DD/MM/YYYY", on_change=ler_controles, args=(inicio, fim), width=160)
@@ -78,10 +99,26 @@ def main():
     st.html("<style>[data-testid=stMainBlockContainer] {padding-top: 2.5rem; padding-bottom: 3rem}</style>")
     st.title("Climate Digital Twin")
     st.caption(f"Gêmeo digital de um galpão industrial em {LOCAL}. Sensor virtual {ID_SENSOR}, "
-               "alimentado por dados históricos da Open-Meteo.")
-    reproduzindo = relogio(inicio, fim)
+               "alimentado por dados da Open-Meteo.")
+    modo = st.segmented_control("Dados", [HISTORICO, AO_VIVO], default=HISTORICO, key="modo")
+    vivo = None
+    if modo == AO_VIVO:
+        hora = hora_atual()
+        try:
+            vivo = carregar_ao_vivo(pacote, versao, hora)
+        except ErroDeColeta as erro:
+            st.warning(f"{erro} Mostrando os dados históricos.")
+            st.button("Tentar de novo", icon=":material/refresh:")
 
-    ctx = montar_contexto(pacote, st.session_state.dia_hora)
+    if vivo is not None:
+        st.write(f"**{hora:%d/%m/%Y, %H:%M}**, horário de Natal. A próxima leitura chega às {hora + HORA:%H:%M}.")
+        st.caption("Estimativa de modelos meteorológicos para o local, não medição de uma estação.")
+        aguardar_proxima_hora(hora)
+        pacote, instante, reproduzindo = vivo, hora, False
+    else:
+        reproduzindo = relogio(inicio, fim)
+        instante = st.session_state.dia_hora
+    ctx = montar_contexto(pacote, instante)
     with st.container(horizontal=True):
         telas.selo("Clima", ctx.estado.status)
         telas.selo("Sensor", pacote.deteccao.at[ctx.instante, "status"])

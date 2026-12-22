@@ -4,6 +4,7 @@ Uso:
     python -m climate_twin.ml                               # métricas e pior dia
     python -m climate_twin.ml --dia 2026-03-31              # anomalias de um dia
     python -m climate_twin.ml --instante "2026-03-01 12:00" # recomendação para um momento
+    python -m climate_twin.ml --ao-vivo                     # recomendação para agora
 """
 
 import argparse
@@ -12,9 +13,10 @@ import sys
 import pandas as pd
 
 from climate_twin.cenarios import montar_contexto, simular
+from climate_twin.collector import ErroDeColeta, baixar_recentes
 from climate_twin.ml.anomalies import agrupar_eventos, testar_falhas
 from climate_twin.ml.insights import dia_com_mais_anomalias, filtrar_periodo, montar_insights
-from climate_twin.ml.pipeline import treinar
+from climate_twin.ml.pipeline import ao_vivo, treinar
 from climate_twin.recomendacoes import recomendar
 from climate_twin.situacao import gerar_insights
 
@@ -69,11 +71,18 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dia", type=data, help="dia das anomalias (AAAA-MM-DD)")
     parser.add_argument("--instante", type=data, help="momento a analisar")
+    parser.add_argument("--ao-vivo", action="store_true", help="busca e analisa as condições atuais")
     args = parser.parse_args()
 
     print("Treinando os modelos (cerca de 20 segundos)...")
     pacote = treinar()
-    if args.instante is not None:
+    if args.ao_vivo:
+        try:
+            atual = ao_vivo(pacote, *baixar_recentes())
+        except ErroDeColeta as erro:
+            raise SystemExit(str(erro))
+        mostrar_instante(atual, atual.df.index[-1])
+    elif args.instante is not None:
         if not pacote.inicio_teste <= args.instante <= pacote.df.index[-1]:
             parser.error(f"--instante precisa estar entre {pacote.inicio_teste} e {pacote.df.index[-1]}")
         mostrar_instante(pacote, args.instante.floor("h"))
